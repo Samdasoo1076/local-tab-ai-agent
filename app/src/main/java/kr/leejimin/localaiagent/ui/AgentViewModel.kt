@@ -482,6 +482,14 @@ class AgentViewModel(app: Application) : AndroidViewModel(app) {
                 }
             } catch (cancel: kotlinx.coroutines.CancellationException) {
                 // Stopped by the user — the partial answer was kept in stopInternal().
+            } catch (error: Throwable) {
+                // Never leave the chat stuck in "busy" if the engine itself fails.
+                ui = ui.copy(
+                    busy = false,
+                    streamingText = "",
+                    statusText = "",
+                    error = "응답 실패: " + (error.message ?: error.javaClass.simpleName),
+                )
             } finally {
                 graph.tools.activeProject = null
                 if (myGeneration == generation) {

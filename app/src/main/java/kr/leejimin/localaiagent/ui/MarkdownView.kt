@@ -5,9 +5,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -103,13 +106,17 @@ private fun Block(block: MdBlock, style: TextStyle, color: Color) {
             block.items.forEach { item -> ListItemRow(item, style, color) { "${item.number}." } }
         }
 
-        is MdBlock.Quote -> Row(Modifier.fillMaxWidth()) {
+        is MdBlock.Quote -> Row(
+            Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min),
+        ) {
             Box(
                 Modifier
                     .width(3.dp)
-                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
-                    .padding(vertical = 1.dp),
-            ) { Box(Modifier.width(3.dp).padding(vertical = 24.dp)) }
+                    .fillMaxHeight()
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+            )
             Column(
                 Modifier.padding(start = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
