@@ -1,0 +1,24 @@
+# Build output
+.gradle/
+.kotlin/
+build/
+app/build/
+dist/
+?.gradle/
+?/
+
+# Local machine config (SDK path)
+local.properties
+
+# Signing keys — never commit
+keystore/
+
+# Toolchain symlink
+.tools
+
+# Crash logs / editor files
+hs_err_pid*.log
+*.hprof
+.idea/
+*.iml
+.DS_Store
