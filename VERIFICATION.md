@@ -47,7 +47,7 @@ export ANDROID_HOME=$PWD/.tools/android-sdk
 |---|---|
 | 경로 | `downloads/local-ai-agent-1.0.1.apk` (= `app/build/outputs/apk/release/app-release.apk`) |
 | 크기 | 6,972,200 바이트 (6.97MB) |
-| SHA-256 | `742704790c7c214172022df72dddbba8d6c3c5463ebdb7ab8093099482a210a2` |
+| SHA-256 | `64eb101a62ad4dfb8b7e095ecb031856baa6789626edeb17d2cb608d4a4e783a` |
 | 패키지 | `kr.leejimin.localaiagent` |
 | 버전 | versionName 1.0.1 / versionCode 2 (1.0.0 위에 덮어 설치 가능) |
 | SDK | min 26, target 35, compile 35 |

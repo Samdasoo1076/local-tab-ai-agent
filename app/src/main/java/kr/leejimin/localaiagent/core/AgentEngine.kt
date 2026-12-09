@@ -141,6 +141,9 @@ class AgentEngine(
                 val message = buildString {
                     append(e.message ?: "요청 실패")
                     if (e.kind == FailureKind.RATE_LIMIT) append("\n(무료 모델 사용량 한도일 수 있어요. 잠시 뒤 다시 시도하거나 설정에서 다른 키를 넣어 주세요.)")
+                    if (needsVision && (e.kind == FailureKind.BAD_REQUEST || e.kind == FailureKind.UNKNOWN || e.kind == FailureKind.BAD_RESPONSE)) {
+                        append("\n(이미지 첨부를 지원하지 않는 모델일 수 있어요. 설정 → 무료 모델 동기화 후 '비전' 표시가 있는 모델을 1순위로 두거나 자동 로테이션을 켜 보세요.)")
+                    }
                 }
                 val assistant = ChatMessage(
                     role = Role.ASSISTANT,
