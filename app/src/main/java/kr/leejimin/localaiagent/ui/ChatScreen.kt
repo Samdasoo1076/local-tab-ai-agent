@@ -2,14 +2,19 @@ package kr.leejimin.localaiagent.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -17,7 +22,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -168,7 +175,7 @@ fun ChatScreen(vm: AgentViewModel) {
                         }
                         if (ui.streamingText.isNotBlank()) {
                             Spacer(Modifier.height(8.dp))
-                            Text(ui.streamingText + " ▌", style = MaterialTheme.typography.bodyLarge)
+                            MarkdownText(ui.streamingText + " ▌", style = MaterialTheme.typography.bodyLarge)
                         }
                     }
                 }
@@ -212,6 +219,45 @@ fun ChatScreen(vm: AgentViewModel) {
             }
         }
 
+        if (ui.queued.isNotEmpty()) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "대기 ${ui.queued.size}",
+                    fontSize = 10.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                ui.queued.forEach { queued ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        shape = RoundedCornerShape(14.dp),
+                    ) {
+                        Row(
+                            Modifier.padding(start = 10.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                queued.preview(),
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                            TextButton(
+                                onClick = { vm.cancelQueued(queued.id) },
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                            ) { Text("✕", fontSize = 11.sp) }
+                        }
+                    }
+                }
+            }
+        }
+
         Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 3.dp) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
@@ -245,19 +291,27 @@ fun ChatScreen(vm: AgentViewModel) {
                     shape = RoundedCornerShape(14.dp),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(onSend = {
-                        if ((input.isNotBlank() || ui.attachments.isNotEmpty()) && !ui.busy) {
+                        if (input.isNotBlank() || ui.attachments.isNotEmpty()) {
                             vm.send(input)
                             input = ""
                         }
                     }),
                 )
                 Spacer(Modifier.width(8.dp))
+                if (ui.busy) {
+                    OutlinedButton(
+                        onClick = { vm.stopGeneration() },
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        modifier = Modifier.height(52.dp),
+                    ) { Text("■ 중단", fontSize = 12.sp) }
+                }
                 Button(
                     onClick = { vm.send(input); input = "" },
-                    enabled = (input.isNotBlank() || ui.attachments.isNotEmpty()) && !ui.busy,
+                    enabled = input.isNotBlank() || ui.attachments.isNotEmpty(),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.height(52.dp),
-                ) { Text("전송") }
+                ) { Text(if (ui.busy && ui.settings.sendWhileBusy == kr.leejimin.localaiagent.core.SendWhileBusy.QUEUE) "대기" else "전송") }
             }
         }
     }
@@ -345,6 +399,7 @@ private fun AssistantShell(content: @Composable ColumnScope.() -> Unit) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MessageBubble(
     message: ChatMessage,
@@ -353,6 +408,8 @@ private fun MessageBubble(
     onSpeak: (String) -> Unit,
 ) {
     val isUser = message.role == Role.USER
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     Row(
         Modifier.fillMaxWidth(),
         horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start,
@@ -362,7 +419,15 @@ private fun MessageBubble(
             contentColor = if (isUser) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
             shape = if (isUser) RoundedCornerShape(18.dp, 18.dp, 6.dp, 18.dp)
             else RoundedCornerShape(18.dp, 18.dp, 18.dp, 6.dp),
-            modifier = Modifier.widthIn(max = if (isUser) 620.dp else 760.dp),
+            modifier = Modifier
+                .widthIn(max = if (isUser) 620.dp else 760.dp)
+                .combinedClickable(
+                    onClick = {},
+                    onLongClick = {
+                        clipboard.setText(AnnotatedString(message.content))
+                        Toast.makeText(context, "메시지를 복사했어요", Toast.LENGTH_SHORT).show()
+                    },
+                ),
         ) {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                 if (message.attachments.isNotEmpty()) {
@@ -373,7 +438,11 @@ private fun MessageBubble(
                     )
                     Spacer(Modifier.height(6.dp))
                 }
-                Text(message.content, style = MaterialTheme.typography.bodyLarge)
+                if (isUser) {
+                    Text(message.content, style = MaterialTheme.typography.bodyLarge)
+                } else {
+                    MarkdownText(message.content, style = MaterialTheme.typography.bodyLarge)
+                }
                 if (!isUser && (message.model != null || message.tools.isNotEmpty() || message.elapsedMs > 0)) {
                     Spacer(Modifier.height(9.dp))
                     Row(
@@ -397,6 +466,20 @@ private fun MessageBubble(
                             ) {
                                 Text(
                                     if (speaking) "⏹ 정지" else "🔊 읽기",
+                                    fontSize = 10.5.sp,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                )
+                            }
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                shape = RoundedCornerShape(20.dp),
+                                modifier = Modifier.clickable {
+                                    clipboard.setText(AnnotatedString(message.content))
+                                    Toast.makeText(context, "메시지를 복사했어요", Toast.LENGTH_SHORT).show()
+                                },
+                            ) {
+                                Text(
+                                    "📋 복사",
                                     fontSize = 10.5.sp,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                                 )

@@ -39,6 +39,15 @@
             android:name=".tools.ReminderReceiver"
             android:exported="false" />
 
+        <!-- Result of a PackageInstaller session (install success/failure code from the system). -->
+        <receiver
+            android:name=".platform.InstallResultReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="kr.leejimin.localaiagent.INSTALL_RESULT" />
+            </intent-filter>
+        </receiver>
+
         <!-- Shares the downloaded release APK with the system installer. -->
         <provider
             android:name="androidx.core.content.FileProvider"

@@ -22,3 +22,6 @@ hs_err_pid*.log
 .idea/
 *.iml
 .DS_Store
+
+# Local build logs
+build-check/

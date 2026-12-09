@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Downloaded update APKs (UpdateManager writes cacheDir/updates/<name>.apk) -->
-    <cache-path name="updates" path="updates/" />
+    <!-- Downloaded update APKs: UpdateManager writes filesDir/updates/<name>.apk -->
+    <files-path name="updates" path="updates/" />
+    <!-- Legacy location from v1.0.1 and earlier (cacheDir/updates) so an old download still resolves. -->
+    <cache-path name="updates_cache" path="updates/" />
+    <!-- Project workspace exposed by the project_* tools. -->
     <files-path name="workspace" path="workspace/" />
 </paths>

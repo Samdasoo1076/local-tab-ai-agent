@@ -5,9 +5,19 @@
 OpenAI 호환 API(`/v1`)로도 열어 줍니다. 이제 **앱 안에서 GitHub Releases로 스스로 업데이트**합니다.
 
 - 패키지: `kr.leejimin.localaiagent`
-- 버전: 1.0.1 (versionCode 2)
+- 버전: 1.0.2 (versionCode 3)
 - 최소 사양: Android 8.0 (API 26), target/compile SDK 35
-- APK: `downloads/local-ai-agent-1.0.1.apk`, 저장소: `github.com/Samdasoo1076/local-tab-ai-agent`
+- APK: `downloads/local-ai-agent-1.0.2.apk` (R8 압축, 1.44MB), 저장소: `github.com/Samdasoo1076/local-tab-ai-agent`
+
+## 1.0.2에서 달라진 것
+
+| 영역 | 내용 |
+|---|---|
+| 설치 실패 수정 | 다운로드 무결성 검증(Content-Length·에셋 크기·sha256 digest), 부분 파일 삭제, CDN 캐시 버스터(`?t=`)와 `Cache-Control: no-cache`. 설치 1순위를 `PackageInstaller`(`MODE_FULL_INSTALL` 세션 + 결과 BroadcastReceiver)로 바꾸고, 실패 시 MIME 타입을 지정한 `ACTION_VIEW` + FileProvider 인텐트로 폴백. 저장 위치를 `filesDir/updates`로 옮겨 `files-path`와 일치시킴 |
+| 설치 진단 | 실패 시 파일 크기·sha256·APK/설치 버전·세션 id·설치 프로그램 상태 코드를 설정 화면에 그대로 표시하고, '출처를 알 수 없는 앱 설치' 설정으로 가는 버튼 유지 |
+| 응답 중 입력 | 생성 중에도 입력창·전송 버튼이 살아 있고, 기본값은 **대기 후 전송**(입력창 위 대기 칩, ✕로 개별 취소). 설정에서 **즉시 중단 후 전송**으로 바꿀 수 있음. `■ 중단`은 부분 응답을 남기고 멈춤 |
+| 말풍선 마크다운 | 제목·굵게·기울임·취소선·인라인 코드·중첩 목록·인용·구분선·코드블록(언어 라벨+복사)·링크·자동 URL·표를 Compose로 렌더. 스트리밍 중 미완성 펜스/굵게도 깨지지 않고, 파싱 실패 시 원문 표시. 말풍선 길게 누르면 전체 복사 |
+| 크기 | R8 minify + 리소스 축소로 6.97MB → 1.44MB (설치 시 dexopt 시간 대폭 감소) |
 
 ## 1.0.1에서 추가된 것
 

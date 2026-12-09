@@ -5,6 +5,13 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
+/** Bytes actually written by [HttpGet.download] and the length the server announced. */
+data class DownloadResult(
+    val file: File,
+    val bytes: Long,
+    val contentLength: Long,
+)
+
 /** A plain GET response (the chat transport is POST-only, so reads use this). */
 data class HttpResult(
     val code: Int,
@@ -55,13 +62,18 @@ object HttpGet {
         }
     }
 
-    /** Streams [url] into [dest], reporting bytes written so the UI can show a progress bar. */
+    /**
+     * Streams [url] into [dest], reporting bytes written so the UI can show a progress bar.
+     *
+     * Returns the real byte count so the caller can reject a truncated download; a failure mid-stream
+     * deletes the partial file instead of leaving a broken APK behind.
+     */
     fun download(
         url: String,
         dest: File,
         headers: Map<String, String> = emptyMap(),
         onProgress: ((downloaded: Long, total: Long) -> Unit)? = null,
-    ): File {
+    ): DownloadResult {
         dest.parentFile?.mkdirs()
         var connection: HttpURLConnection? = null
         try {
@@ -71,6 +83,7 @@ object HttpGet {
                 readTimeout = 60_000
                 instanceFollowRedirects = true
                 setRequestProperty("Connection", "close")
+                setRequestProperty("Accept-Encoding", "identity")
                 headers.forEach { (k, v) -> setRequestProperty(k, v) }
             }
             val code = connection.responseCode
@@ -79,20 +92,25 @@ object HttpGet {
             }
             val total = connection.contentLengthLong.takeIf { it > 0 } ?: 0L
             var downloaded = 0L
-            connection.inputStream.use { input ->
-                dest.outputStream().use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read < 0) break
-                        output.write(buffer, 0, read)
-                        downloaded += read
-                        onProgress?.invoke(downloaded, total)
+            try {
+                connection.inputStream.use { input ->
+                    dest.outputStream().use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            output.write(buffer, 0, read)
+                            downloaded += read
+                            onProgress?.invoke(downloaded, total)
+                        }
+                        output.flush()
                     }
-                    output.flush()
                 }
+            } catch (e: IOException) {
+                dest.delete()
+                throw IOException("다운로드가 중간에 끊겼어요 (${downloaded}B 저장): " + (e.message ?: "연결 오류"), e)
             }
-            return dest
+            return DownloadResult(dest, downloaded, total)
         } finally {
             connection?.disconnect()
         }

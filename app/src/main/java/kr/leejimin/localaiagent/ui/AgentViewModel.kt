@@ -10,6 +10,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kr.leejimin.localaiagent.AgentApplication
@@ -43,6 +44,7 @@ data class SettingsUi(
     val autoSpeak: Boolean = false,
     val freeOnly: Boolean = true,
     val autoRotation: Boolean = true,
+    val sendWhileBusy: SendWhileBusy = SendWhileBusy.QUEUE,
 )
 
 data class UpdateUi(
@@ -59,6 +61,12 @@ data class UpdateUi(
     val missingApk: Boolean = false,
     val needsInstallPermission: Boolean = false,
     val checkedAt: Long = 0L,
+    /** Last line from the installer (PackageInstaller status or intent failure). */
+    val installStatus: String? = null,
+    /** File size, sha256, APK/installed version for a failed install. */
+    val diagnostics: String? = null,
+    /** "PackageInstaller" or the intent fallback, shown after starting the install. */
+    val installMethod: String? = null,
 )
 
 data class UsageUi(
@@ -100,6 +108,8 @@ data class ChatUi(
     val memoryQuery: String = "",
     val skills: List<Skill> = emptyList(),
     val attachments: List<Attachment> = emptyList(),
+    /** Messages waiting for the current answer to finish. */
+    val queued: List<QueuedMessage> = emptyList(),
     val speaking: Boolean = false,
     val toast: String? = null,
 )
@@ -113,6 +123,13 @@ class AgentViewModel(app: Application) : AndroidViewModel(app) {
     private val main = Handler(Looper.getMainLooper())
     private val streamRaw = StringBuilder()
 
+    /** Messages typed while a response streams. */
+    private val queue = MessageQueue()
+    private var activeJob: Job? = null
+
+    /** Bumped on stop/new send so late engine events from an old run are ignored. */
+    private var generation = 0L
+
     var ui by mutableStateOf(ChatUi())
         private set
 
@@ -122,6 +139,31 @@ class AgentViewModel(app: Application) : AndroidViewModel(app) {
             Bridge.status.collect { status -> ui = ui.copy(bridge = status) }
         }
         viewModelScope.launch { checkForUpdate(silent = true) }
+        syncInstallStatus()
+        viewModelScope.launch {
+            kr.leejimin.localaiagent.platform.InstallStatusStore.status.collect { status ->
+                if (status != null) {
+                    ui = ui.copy(
+                        update = ui.update.copy(
+                            installStatus = status.describe(),
+                            needsInstallPermission = false,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    /** Reads the last installer answer saved before the process may have been killed. */
+    fun syncInstallStatus() {
+        val context = getApplication<Application>()
+        val saved = runCatching { kr.leejimin.localaiagent.platform.InstallStatusStore.read(context) }.getOrNull()
+        ui = ui.copy(
+            update = ui.update.copy(
+                installStatus = saved?.describe(),
+                diagnostics = graph.updates.lastDiagnostics(),
+            ),
+        )
     }
 
     fun refreshAll() {
@@ -169,6 +211,7 @@ class AgentViewModel(app: Application) : AndroidViewModel(app) {
             autoSpeak = prefs.autoSpeak,
             freeOnly = prefs.freeOnly,
             autoRotation = prefs.autoRotation,
+            sendWhileBusy = prefs.sendWhileBusy,
         )
     }
 
@@ -291,13 +334,82 @@ class AgentViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------------------------------------------------------- chat
 
+    /**
+     * Sends a message. While a response is streaming this respects the user's setting:
+     * [SendWhileBusy.QUEUE] (default) keeps the text in the queue and sends it when the current
+     * answer ends; [SendWhileBusy.INTERRUPT] stops the running answer first.
+     */
     fun send(text: String) {
         val trimmed = text.trim()
-        if ((trimmed.isEmpty() && ui.attachments.isEmpty()) || ui.busy) return
+        val pending = ui.attachments
+        if (trimmed.isEmpty() && pending.isEmpty()) return
         if (!hasKey()) {
             ui = ui.copy(error = "API 키가 없어요. 설정에서 OpenRouter 또는 Groq 키를 넣어 주세요.", screen = Screen.SETTINGS)
             return
         }
+        if (ui.busy) {
+            when (ui.settings.sendWhileBusy) {
+                SendWhileBusy.INTERRUPT -> {
+                    stopInternal()
+                    startSend(trimmed, pending)
+                }
+                SendWhileBusy.QUEUE -> {
+                    val queued = queue.enqueue(trimmed, pending)
+                    if (queued != null) {
+                        ui = ui.copy(
+                            queued = queue.items(),
+                            attachments = emptyList(),
+                            toast = "생성 중 — 대기열에 #{${queued.id}}번으로 넣었어요. 지금 답변이 끝나면 이어서 보냅니다.",
+                        )
+                    }
+                }
+            }
+            return
+        }
+        startSend(trimmed, pending)
+    }
+
+    /** Removes one queued message without sending it. */
+    fun cancelQueued(id: Long) {
+        if (queue.cancel(id)) ui = ui.copy(queued = queue.items())
+    }
+
+    fun clearQueued() {
+        queue.clear()
+        ui = ui.copy(queued = queue.items())
+    }
+
+    /** Stops the running answer. The partial text is kept as an assistant message so nothing the model
+     * already wrote is lost; a queued message then starts automatically. */
+    fun stopGeneration() {
+        stopInternal()
+        if (!queue.isEmpty) drainQueue()
+    }
+
+    private fun stopInternal() {
+        if (!ui.busy) return
+        generation++
+        activeJob?.cancel()
+        activeJob = null
+        val partial = ui.streamingText.trim()
+        val conversationId = ui.activeId
+        if (partial.isNotEmpty() && conversationId != null) {
+            val kept = ChatMessage(role = Role.ASSISTANT, content = partial)
+            db.appendMessage(conversationId, kept)
+            ui = ui.copy(messages = ui.messages + kept)
+        }
+        ui = ui.copy(busy = false, streamingText = "", statusText = "")
+    }
+
+    /** Pops the next queued message, if any, and sends it now. */
+    private fun drainQueue() {
+        if (ui.busy) return
+        val next = queue.poll() ?: return
+        ui = ui.copy(queued = queue.items())
+        startSend(next.text, next.attachments)
+    }
+
+    private fun startSend(trimmed: String, pendingAttachments: List<Attachment>) {
         var conversationId = ui.activeId
         if (conversationId == null) {
             val created = db.createConversation(titleFor(trimmed.ifBlank { "첨부 파일" }), ui.activeProject?.id)
@@ -307,7 +419,7 @@ class AgentViewModel(app: Application) : AndroidViewModel(app) {
         } else if (ui.messages.isEmpty()) {
             db.renameConversation(conversationId, titleFor(trimmed.ifBlank { "첨부 파일" }))
         }
-        val attachments = ui.attachments
+        val attachments = pendingAttachments
         val userMessage = ChatMessage(
             role = Role.USER,
             content = trimmed,
@@ -338,21 +450,22 @@ class AgentViewModel(app: Application) : AndroidViewModel(app) {
         graph.tools.activeProject = project
         streamRaw.setLength(0)
 
-        viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                graph.engine.run(
-                    history = history,
-                    userMessage = userMessage,
-                    config = config,
-                    memories = memories,
-                    nowText = nowText,
-                    project = project,
-                    skills = skills,
-                ) { event -> main.post { onEngineEvent(event, activeId) } }
-            }
-            graph.tools.activeProject = null
-            result.message?.let { message ->
-                main.post {
+        val myGeneration = ++generation
+        activeJob = viewModelScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    graph.engine.run(
+                        history = history,
+                        userMessage = userMessage,
+                        config = config,
+                        memories = memories,
+                        nowText = nowText,
+                        project = project,
+                        skills = skills,
+                    ) { event -> main.post { if (myGeneration == generation) onEngineEvent(event, activeId) } }
+                }
+                graph.tools.activeProject = null
+                result.message?.let { message ->
                     db.appendMessage(activeId, message)
                     ui = ui.copy(
                         messages = if (ui.activeId == activeId) ui.messages + message else ui.messages,
@@ -364,9 +477,17 @@ class AgentViewModel(app: Application) : AndroidViewModel(app) {
                     if (prefs.autoSpeak && !message.failed) {
                         graph.speaker.speak(message.content)
                     }
+                } ?: run {
+                    ui = ui.copy(busy = false, streamingText = "", statusText = "")
                 }
-            } ?: main.post {
-                ui = ui.copy(busy = false, streamingText = "", statusText = "")
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                // Stopped by the user — the partial answer was kept in stopInternal().
+            } finally {
+                graph.tools.activeProject = null
+                if (myGeneration == generation) {
+                    activeJob = null
+                    if (!ui.busy) drainQueue()
+                }
             }
         }
     }
@@ -429,6 +550,7 @@ class AgentViewModel(app: Application) : AndroidViewModel(app) {
         prefs.autoSpeak = next.autoSpeak
         prefs.freeOnly = next.freeOnly
         prefs.autoRotation = next.autoRotation
+        prefs.sendWhileBusy = next.sendWhileBusy
         if (next.bridgeEnabled != prefs.bridgeEnabled) prefs.bridgeEnabled = next.bridgeEnabled
     }
 
@@ -571,6 +693,8 @@ class AgentViewModel(app: Application) : AndroidViewModel(app) {
                         progress = 100,
                         downloadedPath = file.absolutePath,
                         needsInstallPermission = !graph.updates.canInstallPackages(),
+                        diagnostics = graph.updates.describeApk(file),
+                        installStatus = null,
                         error = null,
                     ),
                 )
@@ -584,14 +708,26 @@ class AgentViewModel(app: Application) : AndroidViewModel(app) {
 
     fun installUpdate() {
         val path = ui.update.downloadedPath ?: return
-        val context = getApplication<Application>()
         try {
-            graph.updates.install(java.io.File(path))
-            ui = ui.copy(update = ui.update.copy(needsInstallPermission = false, error = null))
+            val start = graph.updates.install(java.io.File(path))
+            ui = ui.copy(
+                update = ui.update.copy(
+                    needsInstallPermission = false,
+                    error = null,
+                    installMethod = start.method,
+                    diagnostics = graph.updates.describeApk(java.io.File(path)) + " · " + start.detail,
+                    installStatus = "설치를 시작했어요 (${start.method}). 설치 화면에서 확인해 주세요.",
+                ),
+            )
         } catch (e: InstallPermissionException) {
             ui = ui.copy(update = ui.update.copy(needsInstallPermission = true, error = "설정에서 이 앱의 '알 수 없는 앱 설치'를 허용해 주세요."))
         } catch (e: Exception) {
-            ui = ui.copy(update = ui.update.copy(error = e.message ?: "설치를 시작하지 못했어요"))
+            ui = ui.copy(
+                update = ui.update.copy(
+                    error = e.message ?: "설치를 시작하지 못했어요",
+                    diagnostics = runCatching { graph.updates.describeApk(java.io.File(path)) }.getOrNull(),
+                ),
+            )
         }
     }
 

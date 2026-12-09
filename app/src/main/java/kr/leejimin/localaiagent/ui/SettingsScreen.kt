@@ -1,6 +1,7 @@
 package kr.leejimin.localaiagent.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -23,6 +24,7 @@ import kr.leejimin.localaiagent.core.ModelSpec
 import kr.leejimin.localaiagent.core.OpenRouterKeyInfo
 import kr.leejimin.localaiagent.core.Presets
 import kr.leejimin.localaiagent.core.Provider
+import kr.leejimin.localaiagent.core.SendWhileBusy
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -346,6 +348,26 @@ fun SettingsScreen(vm: AgentViewModel) {
                     valueRange = 1f..12f,
                     steps = 10,
                 )
+                Spacer(Modifier.height(10.dp))
+                Text("생성 중 전송 동작", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "답변이 아직 만들어지는 중에 전송을 누르면 어떻게 할지 정합니다.",
+                    fontSize = 10.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(6.dp))
+                SendModeRow(
+                    title = "대기 후 전송 (기본)",
+                    subtitle = "현재 답변이 끝나면 대기열의 메시지를 이어서 보냅니다.",
+                    selected = settings.sendWhileBusy == SendWhileBusy.QUEUE,
+                    onSelect = { vm.update { it.copy(sendWhileBusy = SendWhileBusy.QUEUE) } },
+                )
+                SendModeRow(
+                    title = "즉시 중단 후 전송",
+                    subtitle = "지금 답변을 중단(부분 응답은 유지)하고 새 메시지를 바로 보냅니다.",
+                    selected = settings.sendWhileBusy == SendWhileBusy.INTERRUPT,
+                    onSelect = { vm.update { it.copy(sendWhileBusy = SendWhileBusy.INTERRUPT) } },
+                )
             }
         }
 
@@ -386,6 +408,23 @@ fun SettingsScreen(vm: AgentViewModel) {
                 update.error?.let {
                     Text(it, fontSize = 11.sp, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 6.dp))
                 }
+                update.installStatus?.let {
+                    val ok = it.startsWith("설치 완료")
+                    Text(
+                        it,
+                        fontSize = 11.sp,
+                        color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
+                update.diagnostics?.let {
+                    Text(
+                        it,
+                        fontSize = 9.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
                 if (update.newer) {
                     update.notes?.takeIf { it.isNotBlank() }?.let { notes ->
                         Spacer(Modifier.height(8.dp))
@@ -414,7 +453,7 @@ fun SettingsScreen(vm: AgentViewModel) {
                     if (update.needsInstallPermission) {
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            "설정에서 이 앱의 '알 수 없는 앱 설치'를 허용해야 설치 화면이 열립니다.",
+                            "출처를 알 수 없는 앱 설치를 허용해야 설치가 진행됩니다. 설정에서 이 앱의 '알 수 없는 앱 설치'를 켜 주세요.",
                             fontSize = 11.5.sp,
                             color = MaterialTheme.colorScheme.error,
                         )
@@ -719,5 +758,28 @@ private fun SwitchRow(title: String, subtitle: String, checked: Boolean, onChang
             Text(subtitle, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+/** Radio row for the "생성 중 전송 동작" setting. */
+@Composable
+private fun SendModeRow(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    onSelect: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp)
+            .clickable(onClick = onSelect),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = onSelect)
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 13.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+            Text(subtitle, fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }

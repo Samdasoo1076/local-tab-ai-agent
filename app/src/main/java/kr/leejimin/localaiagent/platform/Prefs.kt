@@ -112,6 +112,11 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean(KEY_AUTO_ROTATION, true)
         set(value) = prefs.edit().putBoolean(KEY_AUTO_ROTATION, value).apply()
 
+    /** What a send does while a response is streaming: queue it (default) or interrupt. */
+    var sendWhileBusy: SendWhileBusy
+        get() = SendWhileBusy.from(prefs.getString(KEY_SEND_WHILE_BUSY, SendWhileBusy.QUEUE.wire))
+        set(value) = prefs.edit().putString(KEY_SEND_WHILE_BUSY, value.wire).apply()
+
     fun credentials(): LlmCredentials {
         val keys = LinkedHashMap<Provider, String>()
         openRouterKey.takeIf { it.isNotBlank() }?.let { keys[Provider.OPENROUTER] = it }
@@ -171,5 +176,6 @@ class Prefs(context: Context) {
         private const val KEY_AUTO_SPEAK = "auto_speak"
         private const val KEY_FREE_ONLY = "free_only"
         private const val KEY_AUTO_ROTATION = "auto_rotation"
+        private const val KEY_SEND_WHILE_BUSY = "send_while_busy"
     }
 }

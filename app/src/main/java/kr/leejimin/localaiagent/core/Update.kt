@@ -1,5 +1,8 @@
 package kr.leejimin.localaiagent.core
 
+import java.io.File
+import java.security.MessageDigest
+
 /**
  * Version handling and GitHub Releases payload parsing for the in-app update check.
  *
@@ -83,8 +86,13 @@ data class ReleaseAsset(
     val downloadUrl: String,
     val size: Long = 0L,
     val contentType: String? = null,
+    /** GitHub publishes `sha256:<hex>` here when the asset is uploaded through the API. */
+    val digest: String? = null,
 ) {
     val isApk: Boolean get() = name.endsWith(".apk", ignoreCase = true)
+
+    /** Lower-case sha256 hex from [digest], or null when GitHub did not supply one. */
+    val sha256: String? get() = ApkDigest.normalized(digest)
 }
 
 data class GitHubRelease(
@@ -124,6 +132,7 @@ data class GitHubRelease(
                     downloadUrl = url,
                     size = item["size"]?.asLong() ?: 0L,
                     contentType = item["content_type"]?.asString(),
+                    digest = item["digest"]?.asString(),
                 )
             }.orEmpty()
             return GitHubRelease(
@@ -161,6 +170,8 @@ data class UpdateInfo(
     val apkUrl: String? = null,
     val apkSize: Long = 0L,
     val apkName: String? = null,
+    /** sha256 hex of the APK asset, when the release carries a digest. */
+    val apkSha256: String? = null,
     val checkedAt: Long = 0L,
     /** A newer release exists but carries no .apk asset. */
     val missingApk: Boolean = false,
@@ -175,7 +186,7 @@ object UpdateConfig {
 }
 
 object UpdatePaths {
-    /** `local-ai-agent-1.0.2.apk`, used both inside cacheDir/updates and on the release page. */
+    /** `local-ai-agent-1.0.2.apk`, used both inside filesDir/updates and on the release page. */
     fun apkFileName(version: String?): String {
         val clean = (version ?: "latest").trim().removePrefix("v").removePrefix("V")
         val safe = clean.map { if (it.isLetterOrDigit() || it == '.' || it == '-' || it == '_') it else '_' }
@@ -184,4 +195,116 @@ object UpdatePaths {
     }
 
     fun updatesDirName(): String = "updates"
+}
+
+/**
+ * Query-string cache buster for GitHub's release CDN.
+ *
+ * `objects.githubusercontent.com` keeps an asset under a signed URL that outlives a re-upload,
+ * so a plain re-download can hand back the previous APK. A changing `t` parameter makes every
+ * download a distinct URL and forces an edge fetch of the current object.
+ */
+object DownloadUrl {
+    fun withCacheBuster(url: String, stamp: Long): String {
+        if (url.isBlank()) return url
+        val separator = if (url.contains('?')) '&' else '?'
+        return url + separator + "t=" + stamp
+    }
+
+    /** True when the URL already carries a `t=` buster (so it is not appended twice). */
+    fun hasCacheBuster(url: String): Boolean = Regex("[?&]t=\\d+").containsMatchIn(url)
+}
+
+/** sha256 helpers for downloaded APKs (pure JVM, unit-testable). */
+object ApkDigest {
+    private val HEX64 = Regex("^[0-9a-fA-F]{64}$")
+
+    /** Accepts `sha256:<hex>` (GitHub), bare hex, or null/garbage → null. */
+    fun normalized(raw: String?): String? {
+        val text = raw?.trim().orEmpty()
+        if (text.isEmpty()) return null
+        val colon = text.indexOf(':')
+        val hex = if (colon >= 0) {
+            if (!text.substring(0, colon).trim().equals("sha256", ignoreCase = true)) return null
+            text.substring(colon + 1).trim()
+        } else {
+            text
+        }
+        val lower = hex.lowercase()
+        return if (HEX64.matches(lower)) lower else null
+    }
+
+    fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    /** Null-safe comparison; an unknown expectation never blocks an install. */
+    fun matches(expected: String?, actual: String?): Boolean {
+        val left = normalized(expected) ?: return true
+        val right = normalized(actual) ?: return false
+        return left == right
+    }
+}
+
+/**
+ * Rejects a download that is shorter than what the release says it should be.
+ *
+ * A truncated APK still starts with `PK\u0003\u0004`, so the zip-header check alone let a broken
+ * file reach the installer where it failed as "앱이 설치되지 않았습니다".
+ */
+object DownloadCheck {
+    const val MIN_APK_BYTES = 1024L
+
+    /** null when the file looks complete, otherwise a Korean reason for the user. */
+    fun verify(downloadedBytes: Long, contentLength: Long, expectedSize: Long): String? {
+        if (downloadedBytes < MIN_APK_BYTES) {
+            return "다운로드한 파일이 너무 작아요 (${downloadedBytes}B)."
+        }
+        if (contentLength > 0 && downloadedBytes != contentLength) {
+            return "다운로드가 중간에 끊겼어요 ($downloadedBytes/$contentLength 바이트)."
+        }
+        if (expectedSize > 0 && downloadedBytes != expectedSize) {
+            return "파일 크기가 릴리스 정보와 달라요 ($downloadedBytes/$expectedSize 바이트)."
+        }
+        return null
+    }
+}
+
+/**
+ * The install call, expressed as data so the MIME type and flags can be unit-tested on the JVM
+ * (a real [android.content.Intent] cannot be inspected under the mockable android.jar).
+ */
+data class InstallIntentSpec(
+    val action: String,
+    val mimeType: String?,
+    val flags: Int,
+) {
+    fun hasFlag(flag: Int): Boolean = flags and flag == flag
+}
+
+object InstallSpec {
+    const val MIME_APK = "application/vnd.android.package-archive"
+
+    /** The installer only accepts a typed VIEW intent on Android 10+. */
+    val view = InstallIntentSpec(
+        action = "android.intent.action.VIEW",
+        mimeType = MIME_APK,
+        flags = 0x00000001 /* FLAG_GRANT_READ_URI_PERMISSION */ or 0x10000000 /* FLAG_ACTIVITY_NEW_TASK */,
+    )
+
+    /** Pre-Android-10 fallback; keeps the MIME type + read grant so the installer can read the uri. */
+    val legacy = InstallIntentSpec(
+        action = "android.intent.action.INSTALL_PACKAGE",
+        mimeType = MIME_APK,
+        flags = 0x00000001 or 0x10000000,
+    )
 }
