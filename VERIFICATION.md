@@ -47,7 +47,7 @@ export ANDROID_HOME=$PWD/.tools/android-sdk
 |---|---|
 | 경로 | `downloads/local-ai-agent-1.0.2.apk` |
 | 크기 | **1,441,132 바이트 (1.44MB)** — 1.0.1 6,972,200B 대비 79% 감소 |
-| SHA-256 | `2ffe379b32f6175c6e62510cec0c6e4e2a312c5af91ad149a432e5a7db1ed569` |
+| SHA-256 | `c41a0cb9048f836e5cd9777dbfdd5b262be3ad531181b392dedcacb7e071e5ba` |
 | 패키지 / 버전 | `kr.leejimin.localaiagent` / versionName `1.0.2`, versionCode `3` |
 | SDK | min 26, target 35, compile 35 / `debuggable=false` (badging에 미표기) |
 | 서명 | v2 `Verifies`, 인증서 SHA-256 `41eef14f…a2018` (1.0.0·1.0.1과 동일 키) |
